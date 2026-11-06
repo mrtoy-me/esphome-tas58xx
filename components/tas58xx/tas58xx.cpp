@@ -1,11 +1,15 @@
 #include "tas58xx.h"
 #include "tas58xx_eq.h"
-#include "tas58xx_helpers.h"
 #include "tas58xx_startup.h"
 
 #include <algorithm>
 
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+
+// the micro-dsp library designs the EQ biquads and the volume words (see audio_dac.py for the dependency)
+#include "micro_dsp.h"
+#include "micro_dsp_formats.h"
 
 #include <cmath>
 
@@ -25,6 +29,87 @@ static constexpr const char* EQ_BAND = "EQ Band";
 
 static constexpr uint8_t TAS58XX_MUTE_CONTROL = 0x08; // bit mask for mute control
 
+#if defined(USE_TAS58XX_EQ_GAINS) || defined(USE_TAS58XX_EQ_PRESETS)
+// Gain range of each filter in dB, where its coefficients fit the 5.27 range (just under +16) from 20 Hz to 16 kHz.
+// A cut never overflows; -24 dB is the lowest gain used. The high shelf and high pass have b1 = about -2 x the linear
+// gain, which overflows above +18 dB; the other filters fit up to +24 dB. Each filter limits its own gain with these,
+// so every caller is protected whatever range the YAML allows.
+static constexpr int8_t FILTER_MIN_GAIN_DB = -24;
+static constexpr int8_t FILTER_MAX_GAIN_DB = 24;
+static constexpr int8_t FILTER_MAX_GAIN_DB_HIGH = 18;  // high shelf and high pass
+
+// ripple of the Chebyshev filters in dB, the value in the main branch presets (TI PurePath Console 3 defaults to 1.0)
+static constexpr double CHEBYSHEV_RIPPLE_DB = 0.5;
+
+// gain limited to FILTER_MIN_GAIN_DB to max_gain, with a warning when it is changed
+static int8_t limit_gain(int8_t gain, int8_t max_gain, FilterType type) {
+  const int8_t limited = std::clamp(gain, FILTER_MIN_GAIN_DB, max_gain);
+  if (limited != gain) {
+    ESP_LOGW(TAG, "%s gain %ddB is outside its range (%ddB to %ddB), %ddB is used", FILTER_TYPE_TEXT[type], gain,
+             FILTER_MIN_GAIN_DB, max_gain, limited);
+  }
+  return limited;
+}
+
+// One EQ biquad as the DSP reads it, designed as TI PurePath Console 3 designs it for the TAS58xx (the micro-dsp
+// TI_TAS58XX profile). gain is not used by all pass, notch and band pass; q_factor is not used by all pass, low pass
+// and high pass, and sets bandwidth = frequency / Q for notch and band pass. Flat when the filter does not fit.
+static BiquadBytes eq_biquad_bytes(FilterType type, uint16_t frequency, int8_t gain, double q_factor) {
+  micro_dsp::Filter filter;
+  switch (type) {
+    case FILTER_TYPE_EQUALIZER:
+      filter = micro_dsp::Filter::EQ_Q;
+      gain = limit_gain(gain, FILTER_MAX_GAIN_DB, type);
+      break;
+    case FILTER_TYPE_PEAKING:
+      filter = micro_dsp::Filter::PEAKING_EQ;
+      gain = limit_gain(gain, FILTER_MAX_GAIN_DB, type);
+      break;
+    case FILTER_TYPE_LOW_SHELF:
+      filter = micro_dsp::Filter::LOW_SHELF;
+      gain = limit_gain(gain, FILTER_MAX_GAIN_DB, type);
+      break;
+    case FILTER_TYPE_HIGH_SHELF:
+      filter = micro_dsp::Filter::HIGH_SHELF;
+      gain = limit_gain(gain, FILTER_MAX_GAIN_DB_HIGH, type);
+      break;
+    case FILTER_TYPE_LOW_PASS:
+      filter = micro_dsp::Filter::BUTTERWORTH_LOW_PASS_2;
+      gain = limit_gain(gain, FILTER_MAX_GAIN_DB, type);
+      break;
+    case FILTER_TYPE_HIGH_PASS:
+      filter = micro_dsp::Filter::BUTTERWORTH_HIGH_PASS_2;
+      gain = limit_gain(gain, FILTER_MAX_GAIN_DB_HIGH, type);
+      break;
+    case FILTER_TYPE_NOTCH:
+      filter = micro_dsp::Filter::NOTCH;
+      break;
+    case FILTER_TYPE_BAND_PASS:
+      filter = micro_dsp::Filter::BAND_PASS;
+      break;
+    case FILTER_TYPE_LOW_PASS_CHEBYSHEV:
+      filter = micro_dsp::Filter::CHEBYSHEV_LOW_PASS_2;
+      gain = limit_gain(gain, FILTER_MAX_GAIN_DB, type);
+      break;
+    case FILTER_TYPE_HIGH_PASS_CHEBYSHEV:
+      filter = micro_dsp::Filter::CHEBYSHEV_HIGH_PASS_2;
+      gain = limit_gain(gain, FILTER_MAX_GAIN_DB_HIGH, type);
+      break;
+    case FILTER_TYPE_ALL_PASS:
+    default:
+      return FLAT_BIQUAD;
+  }
+
+  const micro_dsp::Biquad biquad = micro_dsp::design_biquad(filter, EQ_SAMPLE_RATE, frequency, gain, q_factor,
+                                                            micro_dsp::TI_TAS58XX, CHEBYSHEV_RIPPLE_DB);
+  BiquadBytes bytes{};
+  if (!micro_dsp::pack_biquad(micro_dsp::TI_TAS58XX_EQ, biquad, bytes.data()).ok) {
+    ESP_LOGW(TAG, "%s at %dHz does not fit the DSP, flat is used", FILTER_TYPE_TEXT[type], frequency);
+    return FLAT_BIQUAD;
+  }
+  return bytes;
+}
+#endif
 
 void Tas58xxComponent::setup() {
   ESP_LOGCONFIG(TAG, "Running setup");
@@ -405,10 +490,12 @@ bool Tas58xxComponent::set_channel_volume(Channels channel, int8_t volume_dB) {
 bool Tas58xxComponent::write_channel_volume_(Channels channel) {
 #ifdef USE_TAS58XX_CHANNEL_VOLUMES
   const int8_t volume_dB = this->tas58xx_channel_volume_[channel];
-  int32_t little_endian_9_23 = gain_to_fixed_9_23(volume_dB);
+  // 9.23, most significant byte first, as TI PurePath Console 3 calculates it
+  const std::array<uint8_t, 4> volume =
+      decode_value(static_cast<uint32_t>(micro_dsp::to_fixed(micro_dsp::db_to_linear(volume_dB), 23)));
 
-  if (!this->dsp_write_bytes_(TAS58XX_AUDIO_CTRL_BOOK, TAS58XX_CHANNEL_VOLUME_PAGE, TAS58XX_CHANNEL_VOLUME_SUBADDR[channel],
-                              reinterpret_cast<const uint8_t *>(&little_endian_9_23), sizeof(little_endian_9_23))) {
+  if (!this->dsp_write_bytes_(TAS58XX_AUDIO_CTRL_BOOK, TAS58XX_CHANNEL_VOLUME_PAGE,
+                              TAS58XX_CHANNEL_VOLUME_SUBADDR[channel], volume.data(), volume.size())) {
     ESP_LOGW(TAG, "%s writing %s Channel Volume: %ddb", ERROR, LR_CHANNEL_TEXT[channel], volume_dB);
     return false;
   }
@@ -479,11 +566,11 @@ void Tas58xxComponent::add_eq_biquad(Channels channel, uint8_t biquad_index, Fil
   if (fixed) this->eq_biquad_fixed_[channel] |= static_cast<uint16_t>(1u << biquad_index);
 }
 
-// fixed filters have no gain; each filter in tas58xx_helpers.cpp limits the gain to its own range
-BiquadCoefficients Tas58xxComponent::eq_biquad_coefficients_(Channels channel, uint8_t biquad_index) {
+// fixed filters have no gain; each filter limits the gain to its own range (eq_biquad_bytes)
+BiquadBytes Tas58xxComponent::eq_biquad_coefficients_(Channels channel, uint8_t biquad_index) {
   const EqBiquad &biquad = this->eq_biquads_[channel][biquad_index];
   const int8_t gain = biquad.fixed ? 0 : this->tas58xx_eq_gain_[channel][biquad_index];
-  return make_biquad(biquad.type, EQ_SAMPLE_RATE, biquad.frequency, gain, biquad.q_factor);
+  return eq_biquad_bytes(biquad.type, biquad.frequency, gain, biquad.q_factor);
 }
 
 void Tas58xxComponent::log_eq_biquad_(Channels channel, uint8_t biquad_index) {
@@ -500,7 +587,7 @@ void Tas58xxComponent::log_eq_biquad_(Channels channel, uint8_t biquad_index) {
 
 bool Tas58xxComponent::write_eq_gain_(Channels channel, uint8_t biquad_index) {
 #ifdef USE_TAS58XX_EQ_GAINS
-  const BiquadCoefficients biquad = this->eq_biquad_coefficients_(channel, biquad_index);
+  const BiquadBytes biquad = this->eq_biquad_coefficients_(channel, biquad_index);
   if (!this->write_eq_biquads_(channel, biquad_index, &biquad, 1)) {
     ESP_LOGW(TAG, "%s writing %s Channel %s biquad %d Gain", ERROR, LR_CHANNEL_TEXT[channel], EQ_BAND,
              biquad_index + 1);
@@ -539,14 +626,12 @@ bool Tas58xxComponent::write_eq_preset_(Channels channel) {
   const EqPreset &preset = EQ_PRESETS[select_preset];
 
   // BQ1 and BQ2 are the same filter, BQ3 is a high shelf or all pass
-  const BiquadCoefficients filter =
-      make_biquad(preset.filter, EQ_SAMPLE_RATE, preset.cutoff_frequency, 0, 0.0);
-  const BiquadCoefficients shelf =
-      (preset.shelf_frequency == 0)
-          ? ALL_PASS
-          : make_biquad(FILTER_TYPE_HIGH_SHELF, EQ_SAMPLE_RATE, preset.shelf_frequency,
-                                         EQ_PRESET_SHELF_GAIN, EQ_PRESET_SHELF_QFACTOR);
-  const BiquadCoefficients biquads[EQ_PROFILE_BIQUADS] = {filter, filter, shelf};
+  const BiquadBytes filter = eq_biquad_bytes(preset.filter, preset.cutoff_frequency, 0, 0.0);
+  const BiquadBytes shelf = (preset.shelf_frequency == 0)
+                                ? FLAT_BIQUAD
+                                : eq_biquad_bytes(FILTER_TYPE_HIGH_SHELF, preset.shelf_frequency, EQ_PRESET_SHELF_GAIN,
+                                                  EQ_PRESET_SHELF_QFACTOR);
+  const BiquadBytes biquads[EQ_PROFILE_BIQUADS] = {filter, filter, shelf};
 
   if (!this->write_eq_biquads_(channel, 0, biquads, EQ_PROFILE_BIQUADS)) {
     ESP_LOGW(TAG, "%s writing %s Channel EQ Preset index: %d", ERROR, LR_CHANNEL_TEXT[channel], select_preset);
@@ -559,12 +644,12 @@ bool Tas58xxComponent::write_eq_preset_(Channels channel) {
 }
 
 // write consecutive biquads of a channel, starting at biquad_index
-bool Tas58xxComponent::write_eq_biquads_(Channels channel, uint8_t biquad_index,
-                                         const BiquadCoefficients *biquads, uint8_t count) {
+bool Tas58xxComponent::write_eq_biquads_(Channels channel, uint8_t biquad_index, const BiquadBytes *biquads,
+                                         uint8_t count) {
 #if defined(USE_TAS58XX_EQ_GAINS) || defined(USE_TAS58XX_EQ_PRESETS)
   const AddressSequence address = eq_biquad_address(channel, biquad_index);
-  return this->dsp_write_bytes_(TAS58XX_EQ_CTRL_BOOK, address.page, address.sub_addr,
-                                reinterpret_cast<const uint8_t *>(biquads), count * BIQUAD_SIZE);
+  return this->dsp_write_bytes_(TAS58XX_EQ_CTRL_BOOK, address.page, address.sub_addr, biquads->data(),
+                                count * BIQUAD_SIZE);
 #else
   return true;
 #endif
@@ -580,7 +665,7 @@ bool Tas58xxComponent::write_eq_channel_(Channels channel, bool filters) {
   // only biquads in YAML are written, the other biquads keep their power on (flat) state
   const uint16_t used = this->eq_biquad_used_[channel];
   const uint16_t fixed = this->eq_biquad_fixed_[channel];
-  BiquadCoefficients biquads[NUMBER_EQ_BANDS];
+  BiquadBytes biquads[NUMBER_EQ_BANDS];
   uint8_t index = 0;
   while (index < NUMBER_EQ_BANDS) {
     if (!(used & (1u << index))) {
@@ -589,7 +674,8 @@ bool Tas58xxComponent::write_eq_channel_(Channels channel, bool filters) {
     }
     const uint8_t first = index;
     for (; index < NUMBER_EQ_BANDS && (used & (1u << index)); index++) {
-      biquads[index] = (filters || (fixed & (1u << index))) ? this->eq_biquad_coefficients_(channel, index) : ALL_PASS;
+      biquads[index] =
+          (filters || (fixed & (1u << index))) ? this->eq_biquad_coefficients_(channel, index) : FLAT_BIQUAD;
     }
     if (!this->write_eq_biquads_(channel, first, &biquads[first], index - first)) {
       ESP_LOGW(TAG, "%s writing %s Channel biquads %d to %d", ERROR, LR_CHANNEL_TEXT[channel], first + 1, index);
@@ -607,8 +693,7 @@ bool Tas58xxComponent::write_eq_channel_(Channels channel, bool filters) {
     if (filters) {
       if (!this->write_eq_preset_(channel)) ok = false;
     } else {
-      static constexpr BiquadCoefficients FLAT_PRESET[EQ_PROFILE_BIQUADS] = {
-          ALL_PASS, ALL_PASS, ALL_PASS};
+      static constexpr BiquadBytes FLAT_PRESET[EQ_PROFILE_BIQUADS] = {FLAT_BIQUAD, FLAT_BIQUAD, FLAT_BIQUAD};
       if (!this->write_eq_biquads_(channel, 0, FLAT_PRESET, EQ_PROFILE_BIQUADS)) ok = false;
     }
   }

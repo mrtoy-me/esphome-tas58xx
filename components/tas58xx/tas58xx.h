@@ -6,7 +6,6 @@
 #include "esphome/core/hal.h"
 
 #include "tas58xx_defs.h"
-#include "tas58xx_helpers.h"
 
 #ifdef USE_TAS58XX_BINARY_SENSOR
 #include "esphome/components/binary_sensor/binary_sensor.h"
@@ -139,11 +138,10 @@ class Tas58xxComponent : public audio_dac::AudioDac, public PollingComponent, pu
    bool write_channel_volume_(Channels channel);
    bool write_eq_channel_(Channels channel, bool filters);
    bool write_eq_channels_(bool rewrite_filters);
-   bool write_eq_biquads_(Channels channel, uint8_t biquad_index, const BiquadCoefficients *biquads,
-                          uint8_t count);
+   bool write_eq_biquads_(Channels channel, uint8_t biquad_index, const BiquadBytes *biquads, uint8_t count);
    bool write_eq_gain_(Channels channel, uint8_t biquad_index);
 #ifdef USE_TAS58XX_EQ_GAINS
-   BiquadCoefficients eq_biquad_coefficients_(Channels channel, uint8_t biquad_index);
+   BiquadBytes eq_biquad_coefficients_(Channels channel, uint8_t biquad_index);
    void log_eq_biquad_(Channels channel, uint8_t biquad_index);
 #endif
    bool write_eq_mode_();

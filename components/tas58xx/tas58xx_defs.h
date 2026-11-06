@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 namespace esphome::tas58xx {
@@ -153,5 +154,26 @@ static constexpr uint8_t TAS58XX_CHANNEL_VOLUME_SUBADDR[NUMBER_CHANNELS] = {0x0c
 static constexpr uint32_t TAS58XX_MIXER_COEFF_MUTE = 0x00000000;
 static constexpr uint32_t TAS58XX_MIXER_COEFF_0DB = 0x00008000;
 static constexpr uint32_t TAS58XX_MIXER_COEFF_MINUS6DB = 0x00004000;
+
+enum FilterType : uint8_t {
+  FILTER_TYPE_ALL_PASS,   // flat, the DSP power on state
+  FILTER_TYPE_EQUALIZER,  // as the TI PurePath Console 3 "Equalizer" filter, used by the EQ gain numbers
+  FILTER_TYPE_PEAKING,
+  FILTER_TYPE_LOW_SHELF,
+  FILTER_TYPE_HIGH_SHELF,
+  FILTER_TYPE_LOW_PASS,   // 2nd order Butterworth, Q is fixed
+  FILTER_TYPE_HIGH_PASS,  // 2nd order Butterworth, Q is fixed
+  FILTER_TYPE_NOTCH,      // no gain, bandwidth = frequency / Q
+  FILTER_TYPE_BAND_PASS,  // no gain, bandwidth = frequency / Q
+  // added at the end so the values above keep their numbers (docs/tools/ppc_check/compare.py relies on them)
+  FILTER_TYPE_LOW_PASS_CHEBYSHEV,   // 2nd order, 0.5 dB ripple, frequency is the ripple band edge, Q is fixed
+  FILTER_TYPE_HIGH_PASS_CHEBYSHEV,  // 2nd order, 0.5 dB ripple, frequency is the ripple band edge, Q is fixed
+};
+
+// one EQ biquad as the DSP reads it: b0 b1 b2 a1 a2 in 5.27, most significant byte first (20 bytes)
+using BiquadBytes = std::array<uint8_t, 20>;
+
+// b0 = 1.0 and all other coefficients 0.0, which is also the DSP power on state of every biquad
+static constexpr BiquadBytes FLAT_BIQUAD = {0x08};
 
 }  // namespace esphome::tas58xx

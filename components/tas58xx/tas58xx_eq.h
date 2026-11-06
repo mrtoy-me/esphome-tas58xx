@@ -1,7 +1,6 @@
 #pragma once
 
 #include "tas58xx_defs.h"
-#include "tas58xx_helpers.h"
 
 namespace esphome::tas58xx {
 
@@ -11,11 +10,12 @@ namespace esphome::tas58xx {
 // EQ Gain constants
 static constexpr int8_t  TAS58XX_EQ_MAX_DB = 24;
 static constexpr int8_t  TAS58XX_EQ_MIN_DB = -TAS58XX_EQ_MAX_DB;
-// each filter also limits the gain to its own range (+18 dB for high shelf and high pass), in tas58xx_helpers.cpp
+// each filter also limits the gain to its own range (+18 dB for high shelf and high pass), in tas58xx.cpp
 
 // biquad constants
 static constexpr uint8_t COEFFICIENT_SIZE = 4;                // cooefficients = 32 bit
 static constexpr uint8_t BIQUAD_SIZE = COEFFICIENT_SIZE * 5;  // 5 cooefficients per biquad ;
+static_assert(sizeof(BiquadBytes) == BIQUAD_SIZE, "consecutive biquads are written as one run of bytes");
 
 // sample rate the DSP processes at, used to calculate the biquad coefficients
 static constexpr uint32_t EQ_SAMPLE_RATE = 96000;
