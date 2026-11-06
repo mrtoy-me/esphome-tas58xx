@@ -698,3 +698,8 @@ add the docs entry to `esphome/esphome.io`.
   clone and ArduinoJson v7.4.2. `docs/compat/run.sh` cases 01 to 49 (17, 18, 25, 26, 28, 32, 36, 37, 38, 41, 45 to 49 are meant to fail; 35 passes with
   the rounding warning; on
   `dev_update_eq_proto` cases 06 to 29 use `left_bands` / `right_bands`, 31 to 41 test bands and fixed filters, 42 to 49 test the `gain_min` / `gain_max` band limits, -24 dB to +18 dB for every filter).
+
+- 2026-11-06: `tas58xx_helpers` removed (the EQ biquads and the channel volume come from the micro-dsp library, see
+  `tas58xx.cpp`), and with it `docs/tools/biquad_check` and `docs/tools/ppc_check`, which built the helpers on the
+  host. The library's own `test/run.sh` checks its biquads against PurePath Console exports (including
+  `ppc_reference.cfg`, there `test/reference/ppc3_96k_all_types.cfg`).

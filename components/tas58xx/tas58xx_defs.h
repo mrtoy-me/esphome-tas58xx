@@ -165,7 +165,7 @@ enum FilterType : uint8_t {
   FILTER_TYPE_HIGH_PASS,  // 2nd order Butterworth, Q is fixed
   FILTER_TYPE_NOTCH,      // no gain, bandwidth = frequency / Q
   FILTER_TYPE_BAND_PASS,  // no gain, bandwidth = frequency / Q
-  // added at the end so the values above keep their numbers (docs/tools/ppc_check/compare.py relies on them)
+  // added at the end so the values above keep their numbers
   FILTER_TYPE_LOW_PASS_CHEBYSHEV,   // 2nd order, 0.5 dB ripple, frequency is the ripple band edge, Q is fixed
   FILTER_TYPE_HIGH_PASS_CHEBYSHEV,  // 2nd order, 0.5 dB ripple, frequency is the ripple band edge, Q is fixed
 };
