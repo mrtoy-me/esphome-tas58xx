@@ -418,7 +418,7 @@ def get_band_biquad(audio_dac_id, channel, list_index):
 # the micro-dsp library designs the EQ biquads; only the filter types used here are built
 MICRO_DSP_REPO = "https://github.com/micro-dsp/micro-dsp.git"
 MICRO_DSP_REF = "v0.1.0"
-MICRO_DSP_TYPES = [
+MICRO_DSP_FORMULAS = [
     "EQUALIZER", "PEAKING", "LOW_SHELF", "HIGH_SHELF", "LOW_PASS", "HIGH_PASS", "NOTCH", "BAND_PASS",
     "LOW_PASS_CHEBYSHEV", "HIGH_PASS_CHEBYSHEV",
 ]
@@ -428,9 +428,9 @@ async def to_code(config):
     tas58xx_dac = config.get(CONF_TAS58XX_DAC)
 
     add_idf_component(name="micro-dsp", repo=MICRO_DSP_REPO, ref=MICRO_DSP_REF)
-    cg.add_build_flag("-DMICRO_DSP_SELECTED_TYPES")
-    for filter_type in MICRO_DSP_TYPES:
-        cg.add_build_flag(f"-DMICRO_DSP_TYPE_{filter_type}")
+    cg.add_build_flag("-DMICRO_DSP_SELECTED_FORMULAS")
+    for formula in MICRO_DSP_FORMULAS:
+        cg.add_build_flag(f"-DMICRO_DSP_WITH_{formula}")
 
 
     # when the user has not defined an audio dac i2c address
