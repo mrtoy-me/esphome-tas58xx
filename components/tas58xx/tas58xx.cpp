@@ -101,7 +101,7 @@ static BiquadBytes eq_biquad_bytes(FilterType type, uint16_t frequency, int8_t g
   }
 
   const micro_dsp::DesignResult design = micro_dsp::design_dac_biquad(
-      filter, EQ_SAMPLE_RATE, frequency, gain, q_factor, micro_dsp::TI_TAS58XX, CHEBYSHEV_RIPPLE_DB);
+      EQ_SAMPLE_RATE, micro_dsp::TI_TAS58XX, filter, frequency, gain, q_factor, CHEBYSHEV_RIPPLE_DB);
   BiquadBytes bytes{};
   if (!design.ok || !micro_dsp::pack_biquad(micro_dsp::TI_TAS58XX_EQ, design.biquad, bytes).ok) {
     ESP_LOGW(TAG, "%s at %dHz does not fit the DSP, flat is used", FILTER_TYPE_TEXT[type], frequency);
