@@ -428,9 +428,11 @@ async def to_code(config):
     tas58xx_dac = config.get(CONF_TAS58XX_DAC)
 
     add_idf_component(name="micro-dsp", repo=MICRO_DSP_REPO, ref=MICRO_DSP_REF)
-    cg.add_build_flag("-DMICRO_DSP_SELECTED_FORMULAS")
-    for formula in MICRO_DSP_FORMULAS:
-        cg.add_build_flag(f"-DMICRO_DSP_WITH_{formula}")
+    cg.add_build_flag("-DMICRO_DSP_SELECTED_FILTER_TYPES")
+    for filter_type in MICRO_DSP_FILTER_TYPES:
+        cg.add_build_flag(f"-DMICRO_DSP_WITH_{filter_type}")
+    cg.add_build_flag("-DMICRO_DSP_SELECTED_PROFILES")
+    cg.add_build_flag("-DMICRO_DSP_WITH_PROFILE_TI_TAS58XX")
 
 
     # when the user has not defined an audio dac i2c address
