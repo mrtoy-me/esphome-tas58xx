@@ -415,12 +415,12 @@ def get_band_biquad(audio_dac_id, channel, list_index):
             return biquad_index
     raise cv.Invalid(f"no biquad allocated to {channel} band {list_index + 1}")
 
-# the micro-dsp library designs the EQ biquads; only the filter types used here are built
+# the micro-dsp library designs the EQ biquads; only the filter types and the profile used here are built
 MICRO_DSP_REPO = "https://github.com/micro-dsp/micro-dsp.git"
 MICRO_DSP_REF = "v0.1.0"
-MICRO_DSP_FORMULAS = [
-    "EQUALIZER", "PEAKING", "LOW_SHELF", "HIGH_SHELF", "LOW_PASS", "HIGH_PASS", "NOTCH", "BAND_PASS",
-    "LOW_PASS_CHEBYSHEV", "HIGH_PASS_CHEBYSHEV",
+MICRO_DSP_FILTER_TYPES = [
+    "EQUALIZER_BY_Q", "PEAKING_EQ", "LOW_SHELF", "HIGH_SHELF", "BUTTERWORTH_LOW_PASS_2", "BUTTERWORTH_HIGH_PASS_2",
+    "NOTCH", "BAND_PASS", "CHEBYSHEV_LOW_PASS_2", "CHEBYSHEV_HIGH_PASS_2",
 ]
 
 

@@ -55,44 +55,44 @@ static int8_t limit_gain(int8_t gain, int8_t max_gain, FilterType type) {
 // TI_TAS58XX profile). gain is not used by all pass, notch and band pass; q_factor is not used by all pass, low pass
 // and high pass, and sets bandwidth = frequency / Q for notch and band pass. Flat when the filter does not fit.
 static BiquadBytes eq_biquad_bytes(FilterType type, uint16_t frequency, int8_t gain, double q_factor) {
-  micro_dsp::DacFilter filter;
+  micro_dsp::FilterType filter;
   switch (type) {
     case FILTER_TYPE_EQUALIZER:
-      filter = micro_dsp::DacFilter::DAC_FILTER_EQ_BY_Q;
+      filter = micro_dsp::FilterType::FILTER_TYPE_EQUALIZER_BY_Q;
       gain = limit_gain(gain, FILTER_MAX_GAIN_DB, type);
       break;
     case FILTER_TYPE_PEAKING:
-      filter = micro_dsp::DacFilter::DAC_FILTER_PEAKING_EQ;
+      filter = micro_dsp::FilterType::FILTER_TYPE_PEAKING_EQ;
       gain = limit_gain(gain, FILTER_MAX_GAIN_DB, type);
       break;
     case FILTER_TYPE_LOW_SHELF:
-      filter = micro_dsp::DacFilter::DAC_FILTER_LOW_SHELF;
+      filter = micro_dsp::FilterType::FILTER_TYPE_LOW_SHELF;
       gain = limit_gain(gain, FILTER_MAX_GAIN_DB, type);
       break;
     case FILTER_TYPE_HIGH_SHELF:
-      filter = micro_dsp::DacFilter::DAC_FILTER_HIGH_SHELF;
+      filter = micro_dsp::FilterType::FILTER_TYPE_HIGH_SHELF;
       gain = limit_gain(gain, FILTER_MAX_GAIN_DB_HIGH, type);
       break;
     case FILTER_TYPE_LOW_PASS:
-      filter = micro_dsp::DacFilter::DAC_FILTER_BUTTERWORTH_LOW_PASS_2;
+      filter = micro_dsp::FilterType::FILTER_TYPE_BUTTERWORTH_LOW_PASS_2;
       gain = limit_gain(gain, FILTER_MAX_GAIN_DB, type);
       break;
     case FILTER_TYPE_HIGH_PASS:
-      filter = micro_dsp::DacFilter::DAC_FILTER_BUTTERWORTH_HIGH_PASS_2;
+      filter = micro_dsp::FilterType::FILTER_TYPE_BUTTERWORTH_HIGH_PASS_2;
       gain = limit_gain(gain, FILTER_MAX_GAIN_DB_HIGH, type);
       break;
     case FILTER_TYPE_NOTCH:
-      filter = micro_dsp::DacFilter::DAC_FILTER_NOTCH;
+      filter = micro_dsp::FilterType::FILTER_TYPE_NOTCH;
       break;
     case FILTER_TYPE_BAND_PASS:
-      filter = micro_dsp::DacFilter::DAC_FILTER_BAND_PASS;
+      filter = micro_dsp::FilterType::FILTER_TYPE_BAND_PASS;
       break;
     case FILTER_TYPE_LOW_PASS_CHEBYSHEV:
-      filter = micro_dsp::DacFilter::DAC_FILTER_CHEBYSHEV_LOW_PASS_2;
+      filter = micro_dsp::FilterType::FILTER_TYPE_CHEBYSHEV_LOW_PASS_2;
       gain = limit_gain(gain, FILTER_MAX_GAIN_DB, type);
       break;
     case FILTER_TYPE_HIGH_PASS_CHEBYSHEV:
-      filter = micro_dsp::DacFilter::DAC_FILTER_CHEBYSHEV_HIGH_PASS_2;
+      filter = micro_dsp::FilterType::FILTER_TYPE_CHEBYSHEV_HIGH_PASS_2;
       gain = limit_gain(gain, FILTER_MAX_GAIN_DB_HIGH, type);
       break;
     case FILTER_TYPE_ALL_PASS:
@@ -100,10 +100,18 @@ static BiquadBytes eq_biquad_bytes(FilterType type, uint16_t frequency, int8_t g
       return FLAT_BIQUAD;
   }
 
-  const micro_dsp::DesignResult design = micro_dsp::design_dac_biquad(
-      EQ_SAMPLE_RATE, micro_dsp::TI_TAS58XX, filter, frequency, gain, q_factor, CHEBYSHEV_RIPPLE_DB);
+  micro_dsp::FilterSettings settings;
+  settings.gain_db = gain;
+  settings.ripple_db = CHEBYSHEV_RIPPLE_DB;
+  if (filter == micro_dsp::FilterType::FILTER_TYPE_NOTCH || filter == micro_dsp::FilterType::FILTER_TYPE_BAND_PASS) {
+    settings.bandwidth_hz = frequency / q_factor;
+  } else {
+    settings.q = q_factor;
+  }
+  const micro_dsp::DesignResult design =
+      micro_dsp::design_biquad(EQ_SAMPLE_RATE, micro_dsp::TI_TAS58XX_PROFILE, filter, frequency, settings);
   BiquadBytes bytes{};
-  if (!design.ok || !micro_dsp::pack_biquad(micro_dsp::TI_TAS58XX_EQ, design.biquad, bytes).ok) {
+  if (!design.ok || !micro_dsp::pack_biquad(micro_dsp::TI_TAS58XX_EQ_FORMAT, design.biquad, bytes).ok) {
     ESP_LOGW(TAG, "%s at %dHz does not fit the DSP, flat is used", FILTER_TYPE_TEXT[type], frequency);
     return FLAT_BIQUAD;
   }
